@@ -47,12 +47,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass, coordinator.async_refresh(), "ninebot_scooter initial poll"
         )
 
+    _async_drop_pairing_code(hass, entry)
     _async_drop_stale_entities(hass, entry, coordinator)
 
     async_setup_services(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
+
+
+def _async_drop_pairing_code(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove the "Bluetooth pairing code" sensor, which is no longer read."""
+    registry = er.async_get(hass)
+    if entity_id := registry.async_get_entity_id(
+        "sensor", DOMAIN, f"{entry.unique_id}_Bluetooth pairing code"
+    ):
+        registry.async_remove(entity_id)
 
 
 def _async_drop_stale_entities(

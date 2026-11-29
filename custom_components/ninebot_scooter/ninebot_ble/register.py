@@ -11,7 +11,8 @@ class CtrlIdx(StrEnum):
     """Controller register indieces"""
 
     NB_INF_SN = "Scooter serial number"
-    NB_INF_BTPASSWORD = "Bluetooth pairing code"
+    # 0x17, "Bluetooth pairing code", is not read: a pairing secret has no place
+    # in entity states or diagnostics, even though it read as zeros so far.
     NB_FW_VER = "Controller firmware"
     NB_INF_ERROR = "Error code"
     NB_INF_ALERM = "Alarm code"
@@ -200,7 +201,6 @@ def _unpack_hex_version(data: list[int]) -> str:
 
 _CTRL_TABLE: dict[CtrlIdx, RegDesc[Any]] = {
     CtrlIdx.NB_INF_SN: RegDesc(0x10, 7, 2, _unpack_string),
-    CtrlIdx.NB_INF_BTPASSWORD: RegDesc(0x17, 3, 2, _unpack_string),
     CtrlIdx.NB_FW_VER: RegDesc(0x1A, 1, 2, _unpack_version),
     CtrlIdx.NB_INF_ERROR: RegDesc(0x1B, 1, 2, _unpack_LE16),
     CtrlIdx.NB_INF_ALERM: RegDesc(0x1C, 1, 2, _unpack_LE16),
