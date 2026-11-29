@@ -301,9 +301,6 @@
       "nb_inf_bool_lock": {
         "name": "Scooter locked"
       },
-      "nb_inf_btpassword": {
-        "name": "Bluetooth pairing code"
-      },
       "nb_inf_drv_volt": {
         "name": "Controller supply voltage"
       },

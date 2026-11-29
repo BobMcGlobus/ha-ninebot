@@ -10,11 +10,22 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.components import bluetooth
+from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_APP_KEY, DOMAIN
 from .coordinator import NinebotCoordinator
+from .ninebot_ble import BmsIdx, CtrlIdx
+
+# Register values that identify the vehicle or pair with it. The device section
+# carries the serial's prefix, which is all support needs. "Bluetooth pairing
+# code" is no longer read; it stays here for data from older versions.
+_REDACTED_REGISTERS = {
+    str(CtrlIdx.NB_INF_SN),
+    str(BmsIdx.BAT_SN),
+    "Bluetooth pairing code",
+}
 
 
 
@@ -61,7 +72,7 @@ async def async_get_config_entry_diagnostics(
                 else None
             ),
             "register_count": len(coordinator.data or {}),
-            "registers": coordinator.data or {},
+            "registers": async_redact_data(coordinator.data or {}, _REDACTED_REGISTERS),
         },
         # The GATT layout distinguishes the protocol generation: the classic
         # Nordic UART UUIDs (6e400001-b5a3-...) mean this integration's protocol

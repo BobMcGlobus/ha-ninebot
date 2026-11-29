@@ -240,9 +240,10 @@ Not every register holds a live measurement, and this varies by model:
   look like voltages but did not move at all across a 52.9 V → 47.6 V discharge,
   so they are a static block. The remaining registers are not guessed at; see
   [issue #5](https://github.com/BobMcGlobus/ha-ninebot/issues/5) to help map them.
-- **Bluetooth pairing code** is not the pairing password. It is a six-byte field
-  that reads as zeros on both a G30D and an F40, and is far too short to hold the
-  16-byte key — so it cannot be used to back up your pairing.
+- **Bluetooth pairing code** (register `0x17`) is no longer read, since v0.19.8.
+  It read as zeros on a G30D and an F40 and is too short to hold the 16-byte
+  pairing key, but a pairing secret does not belong in entity states or
+  diagnostics.
 
 ### Finding registers on an unmapped model
 
@@ -270,7 +271,8 @@ answers nothing at all, that is itself worth reporting.
 **If your model doesn't work, the most useful thing you can send** is the
 integration's **Download diagnostics** file, attached to an issue. It records what
 the scooter advertises, which GATT services it exposes, and why the last attempt
-failed — enough to tell whether the protocol can apply. No coding needed.
+failed — enough to tell whether the protocol can apply. No coding needed. It
+holds no pairing password or key, and the serial numbers it reads are left out.
 
 ## Newer models and the account lock
 
