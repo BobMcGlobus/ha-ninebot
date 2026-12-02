@@ -12,7 +12,6 @@ import asyncio
 import logging
 import secrets
 import struct
-import warnings
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -22,6 +21,7 @@ from bleak.backends.device import BLEDevice
 from bleak_retry_connector import establish_connection
 
 from .crypto_v2 import FW_DATA, NbCryptoV2
+from .util import link_mtu as _link_mtu
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -141,27 +141,6 @@ def _frame_loggable(frame: Frame) -> str:
             f"index={frame.index}, payload=<{len(frame.payload)} bytes redacted>)"
         )
     return repr(frame)
-
-
-def _link_mtu(client: BleakClient) -> int | None:
-    """The ATT MTU the link negotiated, or None if the stack does not know it.
-
-    AUTH and SET_PWD are 27 and 29 bytes. A link left at the minimum MTU of 23
-    carries 20 bytes per write, so those two go out in pieces - the first thing
-    to know when they go unanswered while the 13-byte PRE_COMM works.
-
-    A Bluetooth proxy reports the value it negotiated. BlueZ reports 23 as a
-    placeholder until the MTU is acquired, and warns while doing it; that
-    warning is how a placeholder is told apart from a real 23, without reaching
-    into any backend's private state.
-    """
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        try:
-            mtu = int(client.mtu_size)
-        except Exception:  # noqa: BLE001 - diagnostic only
-            return None
-    return None if caught else mtu
 
 
 class NinebotV2Client:

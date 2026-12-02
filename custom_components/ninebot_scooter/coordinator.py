@@ -194,6 +194,8 @@ class NinebotCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._v2_generation: str | None = entry.data.get(CONF_V2_GENERATION)
         self._v2_ble_board: int | None = entry.data.get(CONF_V2_BLE_BOARD)
         self._model_family: str | None = entry.data.get(CONF_MODEL_FAMILY)
+        # Set once the vehicle advertises an E2 name, before its serial is read.
+        self._advertises_e2 = False
         stored_password = entry.data.get(CONF_V2_PASSWORD)
         self._v2_password: bytes | None = (
             bytes.fromhex(stored_password) if stored_password else None
@@ -568,8 +570,12 @@ class NinebotCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ble_device = self._ble_device()
             self._refuse_button_pairing(ble_device)
             app_key = self._segway_app_key()
+            if getattr(ble_device, "name", None) and ble_device.name.startswith(E2_PREFIXES):
+                self._advertises_e2 = True
             client = NinebotClient(
-                app_key=app_key or self._app_key, bound_to_app=app_key is not None
+                app_key=app_key or self._app_key,
+                bound_to_app=app_key is not None,
+                whole_frames=self.is_e2 or self._advertises_e2,
             )
             try:
                 await client.connect(
@@ -920,6 +926,11 @@ class NinebotCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         never second-guessed.
         """
         if self._legacy_worked:
+            return False
+        # An E2 answers the classic handshake and keeps its data at the classic
+        # addresses. Falling back cost the rest of the poll and hid why the
+        # classic attempt failed, such as a key the scooter did not accept.
+        if self.is_e2 or self._advertises_e2:
             return False
         if any(uuid.lower() == V2_SERVICE_UUID for uuid in self.gatt_services):
             return True

@@ -16,6 +16,7 @@ from bleak_retry_connector import establish_connection, retry_bluetooth_connecti
 from ._miauth.nbcrypto import NbCrypto
 
 from .register import BmsIdx, CtrlIdx, get_register_desc
+from .util import link_mtu
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -126,7 +127,13 @@ class Packet:
 
 
 class NinebotClient:
-    def __init__(self, app_key: bytes | None = None, *, bound_to_app: bool = False) -> None:
+    def __init__(
+        self,
+        app_key: bytes | None = None,
+        *,
+        bound_to_app: bool = False,
+        whole_frames: bool = False,
+    ) -> None:
         # The app key is registered on the scooter during pairing. Reuse a
         # persisted key across sessions so pairing (a power-button press) is only
         # needed once; fall back to a random key if none is supplied.
@@ -146,6 +153,10 @@ class NinebotClient:
         self.gatt_services: dict[str, list[str]] = {}
         # True when the vehicle never acknowledged PAIR yet read fine anyway.
         self.paired_without_confirmation = False
+        # Send each frame in one write, for boards that drop a frame in pieces.
+        self.whole_frames = whole_frames
+        # ATT MTU of the link, when the stack knows it; set on connect.
+        self.mtu: int | None = None
 
     async def connect(
         self,
@@ -165,6 +176,11 @@ class NinebotClient:
 
         _LOGGER.info("Connecting to %s (%s): ...", device.name, device.address)
         self.client = await establish_connection(BleakClient, device, device.address)
+        self.mtu = link_mtu(self.client)
+        _LOGGER.debug(
+            "Link MTU %s",
+            self.mtu if self.mtu is not None else "unknown (stack reports a placeholder)",
+        )
 
         # Record the GATT layout before touching any characteristic, so that an
         # unsupported model still reports what it offers instead of only failing.
@@ -368,20 +384,27 @@ class NinebotClient:
         msg = self.crypto.encrypt(packet.pack())
         # The encrypted PING still carries the app key.
         secret = packet.command in _KEY_BEARING
-        msg_len = len(msg)
-        byte_idx = 0
-        while msg_len > 0:
-            tmp_len = msg_len if msg_len <= 20 else 20
-            buf = msg[byte_idx : byte_idx + tmp_len]
+        if not self.whole_frames:
+            size = 20
+            kwargs: dict[str, Any] = {}
+        else:
+            # Classic boards put a frame back together from 20-byte writes. An
+            # E2's does not: it takes each write as a whole frame and drops the
+            # pieces, so INIT (13 bytes) was answered and the app-key PAIR (27)
+            # never was - what #4 found on the newer protocol. Write the frame
+            # in one go, without response as the app does, unless the link has
+            # said it is too small for that.
+            size = max(self.mtu - 3, 20) if self.mtu else len(msg)
+            kwargs = {"response": False}
+        for start in range(0, len(msg), size):
+            buf = msg[start : start + size]
             _LOGGER.debug(
                 "Sending chunk %d/%d: %s",
-                byte_idx + tmp_len,
+                start + len(buf),
                 len(msg),
                 "<redacted>" if secret else hexlify(buf).upper().decode(),
             )
-            await self.client.write_gatt_char(NORDIC_UART_RX_UUID, buf)
-            msg_len -= tmp_len
-            byte_idx += tmp_len
+            await self.client.write_gatt_char(NORDIC_UART_RX_UUID, buf, **kwargs)
 
     @property
     def is_connected(self) -> bool:
