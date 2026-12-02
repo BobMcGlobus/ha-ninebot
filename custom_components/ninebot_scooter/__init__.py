@@ -42,7 +42,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # If it is already in range, kick off a first read in the background so device
     # info and entity values populate quickly. Never block setup on it (the first
     # ever pairing may wait for a power-button press).
-    if bluetooth.async_address_present(hass, entry.unique_id, connectable=True):  # type: ignore[arg-type]
+    if bluetooth.async_address_present(hass, entry.unique_id, connectable=True) and (  # type: ignore[arg-type]
+        not coordinator.poll_filtered or coordinator.allowed_rssi() is not None
+    ):
         entry.async_create_background_task(
             hass, coordinator.async_refresh(), "ninebot_scooter initial poll"
         )

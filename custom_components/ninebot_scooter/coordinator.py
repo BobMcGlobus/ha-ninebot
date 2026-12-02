@@ -35,6 +35,8 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CONF_PARKED_POLL_INTERVAL,
     CONF_POLL_INTERVAL,
+    CONF_POLL_MIN_RSSI,
+    CONF_POLL_SOURCES,
     CONF_POLL_TIMEOUT,
     CONF_PROTOCOL,
     CONF_NO_BUTTON_PAIRING,
@@ -103,6 +105,16 @@ _PRESENCE_TIMEOUT = timedelta(minutes=5)
 # the parked interval, so this only has to be fine enough not to stretch it.
 # Ticking at the interval itself would add up to a whole interval to every gap.
 _PARKED_CHECK = timedelta(seconds=MIN_POLL_INTERVAL)
+
+# With poll sources chosen, how often to look whether one of them hears the
+# scooter. Home Assistant reports a packet from the adapter it prefers, and it
+# keeps the one from the road until another is much stronger or that one goes
+# quiet, so the chosen proxy at the parking spot may never be the one reported.
+# Each look is a lookup in records the manager keeps anyway.
+_SOURCE_CHECK = timedelta(seconds=5)
+# A chosen proxy's record of the scooter counts for this long. The manager
+# keeps records for minutes, and an old one says nothing about where it is.
+_SOURCE_FRESH_SECONDS = 20.0
 
 # Presence is kept current separately from any reading, because it needs no
 # connection: the manager already records every packet, changed or not, and the
@@ -196,6 +208,14 @@ class NinebotCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._parked_interval: float = 60 * float(
             entry.options.get(CONF_PARKED_POLL_INTERVAL, DEFAULT_PARKED_POLL_INTERVAL)
         )
+        # Where a poll may start from; see CONF_POLL_SOURCES. Both empty means
+        # any sighting, as before.
+        self._poll_sources: frozenset[str] = frozenset(
+            entry.options.get(CONF_POLL_SOURCES) or ()
+        )
+        min_rssi = entry.options.get(CONF_POLL_MIN_RSSI)
+        self._poll_min_rssi: int | None = int(min_rssi) if min_rssi is not None else None
+        self._heard_by_source = False  # a chosen source heard it at the last look
         # What the entry's options looked like when this coordinator was built.
         # The listener compares against it to tell a real options change from
         # the coordinator's own data writes, which must not trigger a reload.
@@ -286,6 +306,12 @@ class NinebotCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.hass, self._async_check_parked, _PARKED_CHECK
                 )
             )
+        if self.poll_filtered:
+            unsubs.append(
+                async_track_time_interval(
+                    self.hass, self._async_check_sources, _SOURCE_CHECK
+                )
+            )
 
         @callback
         def _unsub() -> None:
@@ -304,15 +330,73 @@ class NinebotCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_seen = dt_util.utcnow()
         self.async_update_listeners()
 
+        # With poll sources chosen, only a sighting by one of them counts, and
+        # with its own signal.
+        rssi: int | None = service_info.rssi
+        if self.poll_filtered:
+            rssi = self.allowed_rssi()
+            self._heard_by_source = rssi is not None
+            if rssi is None:
+                return
         # A big jump in signal means the scooter has come closer and stopped -
         # riding past a proxy and then parking next to one looks exactly like
         # this, and it is the best moment to read it. So it beats both the
         # throttle and an attempt still limping along from further away.
         arrived = (
             self._last_attempt_rssi is not None
-            and service_info.rssi - self._last_attempt_rssi >= _ARRIVAL_RSSI_GAIN
+            and rssi - self._last_attempt_rssi >= _ARRIVAL_RSSI_GAIN
         )
-        self._async_maybe_poll(service_info.rssi, arrived=arrived)
+        self._async_maybe_poll(rssi, arrived=arrived)
+
+    @property
+    def poll_filtered(self) -> bool:
+        """Whether the owner limited where a poll may start."""
+        return bool(self._poll_sources) or self._poll_min_rssi is not None
+
+    @callback
+    def allowed_rssi(self) -> int | None:
+        """Best fresh signal from a source allowed to start a poll, or None.
+
+        Looks at every adapter's record of the scooter, not only the one Home
+        Assistant reports: that is the one it prefers, which can still be a
+        proxy on the road while one at the parking spot hears it well.
+        """
+        best: int | None = None
+        now = time.monotonic()
+        for device in bluetooth.async_scanner_devices_by_address(
+            self.hass, self.address, connectable=False
+        ):
+            scanner = device.scanner
+            if self._poll_sources and scanner.source not in self._poll_sources:
+                continue
+            rssi = device.advertisement.rssi
+            if self._poll_min_rssi is not None and rssi < self._poll_min_rssi:
+                continue
+            try:
+                seen = scanner.discovered_device_timestamps.get(self.address)
+            except Exception:  # noqa: BLE001 - an older scanner without the record
+                seen = None
+            if seen is not None and now - seen > _SOURCE_FRESH_SECONDS:
+                continue
+            if best is None or rssi > best:
+                best = rssi
+        return best
+
+    @callback
+    def _async_check_sources(self, _now: datetime | None = None) -> None:
+        """Poll when a chosen source starts hearing the scooter.
+
+        Only on that change, not on every look: a scooter parked next to the
+        proxy is read when it arrives, and after that only as the parked
+        interval says, as without a filter.
+        """
+        rssi = self.allowed_rssi()
+        was_heard = self._heard_by_source
+        self._heard_by_source = rssi is not None
+        if rssi is not None and not was_heard and self._async_maybe_poll(rssi):
+            _LOGGER.debug(
+                "Polling %s: a chosen source hears it at %d dBm", self.address, rssi
+            )
 
     @callback
     def _async_refresh_presence(self, _now: datetime | None = None) -> None:
@@ -381,7 +465,10 @@ class NinebotCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Never an arrival. The record switches between adapters as their
         # signal comes and goes, and a switch is not the scooter moving; only a
         # changed advertisement may cut a running poll short, as before.
-        if self._async_maybe_poll(service_info.rssi):
+        rssi: int | None = service_info.rssi
+        if self.poll_filtered and (rssi := self.allowed_rssi()) is None:
+            return
+        if self._async_maybe_poll(rssi):
             _LOGGER.debug(
                 "Polling %s: still advertising, but nothing in it has changed",
                 self.address,

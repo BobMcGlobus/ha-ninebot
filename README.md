@@ -145,6 +145,22 @@ on:
   known.** If it does, a G30D or another classic model left switched on would
   never power off and would drain its battery. Reports either way are welcome.
 
+**Only poll when heard by** and **Minimum signal to poll**, also under
+**Configure**, decide where a reading may start. With several Bluetooth proxies
+on the way home, the first one you ride past starts a reading that breaks off a
+few seconds later, and each failure delays the next attempt, the one at the
+parking spot. Choose the adapters at the parking spot, and a reading starts only
+once one of them hears the scooter, optionally only at a minimum signal. The
+list shows the scooter's current signal at each adapter, so pick them while the
+scooter stands there. Nothing chosen and no minimum is the default: any
+sighting starts a reading.
+
+Home Assistant still picks the adapter that connects, usually the one with the
+strongest signal; an integration cannot pin it to one. It keeps each adapter's
+last sighting for about three minutes, so right after riding close past a proxy
+it may still try that one first and then fall back to the next. Listen-only
+proxies such as Shelly can start a reading but cannot connect.
+
 ### Normal mode speed limit (disabled by default)
 
 `number.<scooter>_normal_mode_speed_limit` writes the scooter's normal-mode speed

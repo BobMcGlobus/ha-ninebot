@@ -70,4 +70,15 @@ CONF_PARKED_POLL_INTERVAL = "parked_poll_interval"
 # default lives only here, so once a G30D confirms that auto-off still works,
 # turning it on for everyone is this one line.
 DEFAULT_PARKED_POLL_INTERVAL = 0  # minutes, 0 = off
+
+# Which Bluetooth adapters and proxies may start a poll, by their source
+# address; empty or absent lets any of them. Riding past a proxy on the way
+# home started polls that broke off a few seconds later, and the failures
+# backed off the poll that mattered, the one at the parking spot. Home
+# Assistant still picks the proxy that connects; this only decides when.
+CONF_POLL_SOURCES = "poll_sources"
+# The weakest signal, in dBm, at which a poll may start; absent is no limit.
+CONF_POLL_MIN_RSSI = "poll_min_rssi"
+MIN_POLL_MIN_RSSI = -100
+MAX_POLL_MIN_RSSI = -30
 MAX_PARKED_POLL_INTERVAL = 1440  # one day

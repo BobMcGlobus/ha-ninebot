@@ -5,6 +5,7 @@ from typing import Any
 
 import voluptuous as vol
 
+from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_discovered_service_info,
@@ -15,12 +16,16 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.const import CONF_ADDRESS
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -29,6 +34,8 @@ from homeassistant.helpers.selector import (
 from .const import (
     CONF_PARKED_POLL_INTERVAL,
     CONF_POLL_INTERVAL,
+    CONF_POLL_MIN_RSSI,
+    CONF_POLL_SOURCES,
     CONF_POLL_TIMEOUT,
     CONF_V2_PASSWORD,
     DEFAULT_PARKED_POLL_INTERVAL,
@@ -37,8 +44,10 @@ from .const import (
     DOMAIN,
     MAX_PARKED_POLL_INTERVAL,
     MAX_POLL_INTERVAL,
+    MAX_POLL_MIN_RSSI,
     MAX_POLL_TIMEOUT,
     MIN_POLL_INTERVAL,
+    MIN_POLL_MIN_RSSI,
     MIN_POLL_TIMEOUT,
 )
 
@@ -49,6 +58,42 @@ _NINEBOT_MANUFACTURER_ID = 16974
 # usual advertised name prefixes. Anything not matched can still be picked
 # manually - see async_step_user.
 _NAME_PREFIXES = ("nbscooter", "ninebot", "segway", "nb-", "nbs")
+
+
+def _source_options(
+    hass: HomeAssistant, address: str | None, chosen: list[str]
+) -> list[SelectOptionDict]:
+    """Bluetooth adapters and proxies to choose from, those hearing it first.
+
+    Each that hears the scooter right now shows its signal, which is what to
+    go by when picking the ones at the parking spot. Chosen ones that are
+    offline stay listed, so saving the form does not drop them.
+    """
+    heard: dict[str, int] = {}
+    names: dict[str, str] = {}
+    if address:
+        for device in bluetooth.async_scanner_devices_by_address(
+            hass, address, connectable=False
+        ):
+            heard[device.scanner.source] = device.advertisement.rssi
+            names[device.scanner.source] = device.scanner.name
+    # Added to Home Assistant in 2025; older versions list only those above.
+    if current := getattr(bluetooth, "async_current_scanners", None):
+        for scanner in current(hass):
+            names.setdefault(scanner.source, scanner.name)
+    for source in chosen:
+        names.setdefault(source, source)
+
+    def order(source: str) -> tuple[bool, int, str]:
+        return (source not in heard, -heard.get(source, -999), names[source].lower())
+
+    return [
+        SelectOptionDict(
+            value=source,
+            label=f"{names[source]} · {heard[source]} dBm" if source in heard else names[source],
+        )
+        for source in sorted(names, key=order)
+    ]
 
 
 def _is_ninebot(discovery_info: BluetoothServiceInfoBleak) -> bool:
@@ -185,6 +230,13 @@ class NinebotOptionsFlow(OptionsFlow):
                         raise ValueError
                 except ValueError:
                     errors[CONF_V2_PASSWORD] = "invalid_password"
+            # Nothing chosen and no limit are the same as never set.
+            if not user_input.get(CONF_POLL_SOURCES):
+                user_input.pop(CONF_POLL_SOURCES, None)
+            if user_input.get(CONF_POLL_MIN_RSSI) is not None:
+                user_input[CONF_POLL_MIN_RSSI] = int(user_input[CONF_POLL_MIN_RSSI])
+            else:
+                user_input.pop(CONF_POLL_MIN_RSSI, None)
             if not errors:
                 self.hass.config_entries.async_update_entry(
                     self.config_entry,
@@ -207,6 +259,8 @@ class NinebotOptionsFlow(OptionsFlow):
         current_parked = self.config_entry.options.get(
             CONF_PARKED_POLL_INTERVAL, DEFAULT_PARKED_POLL_INTERVAL
         )
+        current_sources = list(self.config_entry.options.get(CONF_POLL_SOURCES) or [])
+        current_min_rssi = self.config_entry.options.get(CONF_POLL_MIN_RSSI)
         schema = vol.Schema(
             {
                 vol.Required(CONF_POLL_INTERVAL, default=current): NumberSelector(
@@ -242,6 +296,32 @@ class NinebotOptionsFlow(OptionsFlow):
                         max=MAX_POLL_TIMEOUT,
                         step=5,
                         unit_of_measurement="s",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                # Where a poll may start: which adapters must hear the scooter,
+                # and how strongly. Home Assistant still picks the one that
+                # connects.
+                vol.Optional(
+                    CONF_POLL_SOURCES, default=current_sources
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=_source_options(
+                            self.hass, self.config_entry.unique_id, current_sources
+                        ),
+                        multiple=True,
+                        mode=SelectSelectorMode.LIST,
+                    )
+                ),
+                vol.Optional(
+                    CONF_POLL_MIN_RSSI,
+                    description={"suggested_value": current_min_rssi},
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=MIN_POLL_MIN_RSSI,
+                        max=MAX_POLL_MIN_RSSI,
+                        step=1,
+                        unit_of_measurement="dBm",
                         mode=NumberSelectorMode.BOX,
                     )
                 ),

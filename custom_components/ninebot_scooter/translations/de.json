@@ -27,13 +27,17 @@
           "poll_interval": "Abrufintervall (Sekunden)",
           "parked_poll_interval": "Abrufintervall im Stand (Minuten)",
           "v2_password": "Pairing-Passwort (hex, optional)",
-          "poll_timeout": "Poll-Timeout (Sekunden)"
+          "poll_timeout": "Poll-Timeout (Sekunden)",
+          "poll_sources": "Nur abfragen, wenn gehört von",
+          "poll_min_rssi": "Mindest-Signalstärke für eine Abfrage (dBm, optional)"
         },
         "data_description": {
           "poll_interval": "Wie oft der Roller (wenn wach) verbunden und ausgelesen wird. Kleiner = reaktionsschneller, aber mehr Bluetooth-Last und Akkuverbrauch.",
           "parked_poll_interval": "Wie oft der Roller ausgelesen wird, solange er abgestellt, aber noch in Bluetooth-Reichweite ist. 0 schaltet das ab. Ein schlafender Roller wacht für jeden Abruf auf, und manche Modelle geben dabei einen Signalton ab. Ob ein Abruf ältere Modelle davon abhält, sich selbst abzuschalten, ist noch nicht bekannt.",
           "v2_password": "Nur nötig für Scooter, die bereits mit der offiziellen Segway-Ninebot-App verknüpft sind und deshalb kein neues Pairing annehmen: neuere Modelle wie der Max G3 und klassische wie der Max G2. Der Wert SERIAL_decrypt aus der App, 32 Hex-Zeichen. Sonst leer lassen.",
-          "poll_timeout": "Wie lange ein einzelner Abruf dauern darf, bevor er abgebrochen wird. Ein Abruf, der während der Vorbeifahrt gestartet wurde, würde sonst den nächsten blockieren. Begrenzt auch das Pairing-Fenster beim ersten Mal: dieser Wert minus 25 s - also erhöhen, wenn du länger brauchst, um den Power-Knopf zu drücken."
+          "poll_timeout": "Wie lange ein einzelner Abruf dauern darf, bevor er abgebrochen wird. Ein Abruf, der während der Vorbeifahrt gestartet wurde, würde sonst den nächsten blockieren. Begrenzt auch das Pairing-Fenster beim ersten Mal: dieser Wert minus 25 s - also erhöhen, wenn du länger brauchst, um den Power-Knopf zu drücken.",
+          "poll_sources": "Bluetooth-Adapter und Proxys, die eine Abfrage auslösen dürfen. Ist keiner gewählt, darf es jeder. Wähle die am Stellplatz, dann startet beim Vorbeifahren an einem anderen Proxy keine Abfrage mehr, die abbricht. Über welchen Adapter verbunden wird, entscheidet weiter Home Assistant, meist der mit dem stärksten Signal. Proxys, die nur mithören, etwa Shellys, können eine Abfrage auslösen, aber nicht verbinden. Die Zahl hinter einem Namen ist das Signal des Rollers dort in diesem Moment.",
+          "poll_min_rssi": "Eine Abfrage startet erst, wenn ein gewählter Adapter (oder irgendeiner, wenn keiner gewählt ist) den Roller mindestens so stark hört. Etwa -80 ist weit weg, -50 nah. Leer lassen für keine Grenze."
         }
       }
     },
