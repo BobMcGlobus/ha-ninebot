@@ -38,11 +38,14 @@ in English. More languages are a translation file each
 
 ### Controls
 
-Writing has been confirmed on a G30D (the scooter acknowledges the write and
-reports the new value back). Every control reads the register back after writing
-and raises an error if the scooter did not accept the change.
+Every control reads the register back after writing and raises an error if the
+scooter did not accept the change. A value read back is not proof that anything
+changed on the scooter: on a G30D the tail light and ride mode registers took the
+new value, or refused it, without any visible effect. Which values the Segway app
+writes for these on a G30 is being checked.
 
-- **Lock** — the scooter's built-in lock
+- **Lock** — the scooter's built-in lock, with the commands the app uses (since
+  v0.20.0b6). Locking is refused unless the scooter reports standing still.
 - **Ride mode** (select): Normal / Eco / Sport
 - **Recuperation / KERS** (select): Off / Medium / Strong
 - **Cruise control** (switch)

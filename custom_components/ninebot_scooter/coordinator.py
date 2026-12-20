@@ -136,6 +136,22 @@ _V2_FALLBACK_RESERVE = 25.0
 # instead, and switch the entry over for good. Neither is worth breaking the
 # app for, so without the key nothing connects. An E2 Plus keeps one key too,
 # and answers the classic handshake only from the phone's address (#17).
+# Lock and unlock as the app writes them, and where the lock state is read.
+_LOCK_INDEX = 0x70
+_UNLOCK_INDEX = 0x71
+_LOCK_BIT = 1  # of the status word 0x1D, as NB_INF_BOOL_LOCK reads it
+# Current speed, signed; read before locking, which holds the motor.
+_SPEED_INDEX = 0xB5
+
+
+class ScooterMoving(Exception):
+    """The scooter reported a speed, so it was not locked."""
+
+    def __init__(self, speed: int | None) -> None:
+        super().__init__(f"speed reads {speed}")
+        self.speed = speed
+
+
 _APP_KEY_ONLY_SERIES = ("02G", *E2_PREFIXES)
 
 # The scooter is often only awake for a minute or two, and reading every register
@@ -1276,33 +1292,38 @@ class NinebotCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.async_set_updated_data({**self.data, e2_data_key(index): result})
         return result
 
-    async def async_set_status_bit(
-        self, index: CtrlIdx | BmsIdx, bit: int, value: bool
-    ) -> bool:
-        """Flip a single bit of a packed status word, preserving the others.
+    async def async_set_lock(self, locked: bool) -> bool:
+        """Lock or unlock the scooter as the Segway app does.
 
-        Returns whether the scooter reports the bit as requested afterwards.
+        The app writes 1 to 0x70 to lock and 1 to 0x71 to unlock (seen in the E2
+        Plus capture; the same pair locks a Xiaomi 1S). The lock state is bit 1 of
+        the status word 0x1D, which only reports it: writing that bit, as this
+        did before, changed nothing on a G30D.
+
+        A locked scooter holds its motor, so locking is refused unless the
+        scooter reports standing still. Returns whether the status bit follows.
         """
 
-        async def _rmw(client: NinebotClient) -> bool:
-            raw = await client.read_reg_bytes(index)
-            word = (raw[1] << 8) | raw[0]
-            updated = word | (1 << bit) if value else word & ~(1 << bit)
-            _LOGGER.debug(
-                "Status word %s: 0x%04X -> 0x%04X (bit %d = %s)",
-                index,
-                word,
-                updated,
-                bit,
-                value,
+        async def _lock(client: NinebotClient) -> bool:
+            if locked:
+                raw = await client.read_raw(DeviceId.ES_CONTROL.value, _SPEED_INDEX, 2)
+                speed = (
+                    int.from_bytes(bytes(raw[:2]), "little", signed=True)
+                    if len(raw) >= 2
+                    else None
+                )
+                if speed != 0:
+                    raise ScooterMoving(speed)
+            await client.write_raw(
+                DeviceId.ES_CONTROL.value, _LOCK_INDEX if locked else _UNLOCK_INDEX, 1
             )
-            if updated != word:
-                await client.write_reg(index, updated)
-                await asyncio.sleep(0.5)
-            check = await client.read_reg_bytes(index)
-            return bool(((check[1] << 8) | check[0]) & (1 << bit)) is value
+            await asyncio.sleep(0.5)
+            check = await client.read_reg_bytes(CtrlIdx.NB_INF_BOOL_LOCK)
+            word = check[0] | check[1] << 8
+            _LOGGER.debug("Status word after %s: 0x%04X", "lock" if locked else "unlock", word)
+            return bool(word & 1 << _LOCK_BIT) is locked
 
-        ok = await self._with_client(_rmw)
+        ok = await self._with_client(_lock)
         await self.async_request_refresh()
         return ok
 
